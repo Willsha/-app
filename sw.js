@@ -1,5 +1,5 @@
 // 離線快取：App 本身優先抓網路（才拿得到更新），沒網路時用快取。
-const CACHE = 'kitchen-v5';
+const CACHE = 'kitchen-v6';
 const SHELL = [
   './',
   './index.html',
@@ -77,7 +77,7 @@ self.addEventListener('push', event => {
     data = { body: event.data ? event.data.text() : '' };
   }
   event.waitUntil(
-    self.registration.showNotification(data.title || '我們的小廚房', {
+    self.registration.showNotification(data.title || '我的小廚房', {
       body: data.body || '',
       icon: './icons/icon-192.png',
       badge: './icons/icon-192.png',
