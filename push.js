@@ -1,4 +1,4 @@
-// 新訂單通知（Web Push）：在 iPhone 主畫面 App 裡訂閱通知，並透過 Cloudflare Worker 傳送。
+// 通知（Web Push）：在 iPhone 主畫面 App 裡訂閱通知，並透過 Cloudflare Worker 傳送。
 
 import { CONFIG } from './config.js';
 

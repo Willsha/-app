@@ -8,7 +8,7 @@ const CATEGORIES = ['家常菜', '湯品', '麵飯', '早午餐', '甜點', '飲
 const MEALS = ['早餐', '午餐', '晚餐', '宵夜', '隨時'];
 const STATUS = { pending: '等待中', cooking: '製作中', done: '已完成' };
 const EMOJIS = ['🍳', '🍜', '🍲', '🥘', '🍛', '🍝', '🥗', '🍣', '🥟', '🍤', '🍗', '🥩', '🐟', '🥬', '🥦', '🥣', '🍰', '🧋'];
-const WISH = '💕 想吃';
+const NEVER = '🆕 還沒做過';
 const TOP = '⭐ 高評分';
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -138,13 +138,12 @@ async function compressImage(file, max = 900, quality = 0.72) {
 
 // ---------- 狀態 ----------
 
-const prefs = { role: null, kitchenId: '', seeded: false, migrate: false, shopPlan: true, ...load('prefs', {}) };
+const prefs = { kitchenId: '', seeded: false, migrate: false, ...load('prefs', {}) };
 const savePrefs = () => save('prefs', prefs);
 if (!prefs.deviceId) {
   prefs.deviceId = uid();
   savePrefs();
 }
-let cart = load('cart', []); // [{ recipeId, qty }]
 let data = { recipes: [], orders: [], photos: [], plans: [], devices: [], meta: [], pantry: [], loaded: false };
 const scales = {}; // 份量換算：食譜id → 目前選的人份（食譜沒寫人份時是倍數）
 let cookChecks = load('cookChecks', {}); // 做菜清單勾選 { 食譜id: { ing: { 0: true }, step: { 2: true } } }
@@ -166,11 +165,8 @@ if (inviteCode) {
 }
 
 const hasCloudConfig = () => Boolean(CONFIG.firebase && CONFIG.firebase.apiKey);
-const isChef = () => prefs.role === 'chef';
 const recipeById = id => data.recipes.find(r => r.id === id);
-const cartCount = () => cart.reduce((n, i) => n + i.qty, 0);
 const activeOrders = () => data.orders.filter(o => o.status !== 'done');
-const otherRole = () => (isChef() ? 'diner' : 'chef');
 
 // ----- 共用設定（分類、買菜清單）存在 meta 集合 -----
 const metaDoc = id => data.meta.find(m => m.id === id);
@@ -243,16 +239,6 @@ function topRecipes(limit = 5) {
     .slice(0, limit);
 }
 
-// 通知另一半（有設定通知伺服器、且對方有開通知時才會送）
-function notify(role, payload) {
-  const targets = data.devices.filter(d => d.role === role && d.id !== prefs.deviceId && d.sub);
-  if (!pushConfigured() || !targets.length) return;
-  sendPush(targets, payload)
-    .then(dead => dead.forEach(id => destroy('devices', id)))
-    .catch(err => console.warn('push failed', err));
-}
-const itemsText = items => (items || []).map(i => `${i.name}${i.qty > 1 ? ` ×${i.qty}` : ''}`).join('、');
-
 function persist(collection, doc) {
   // Firebase 的寫入在離線時要等到連線才會完成，所以不等它；本機模式等它，才能抓到空間不足
   const p = store.put(collection, doc);
@@ -277,7 +263,6 @@ const VIEWS = {
   new: editView,
   edit: editView,
   cook: cookView,
-  cart: cartView,
   orders: ordersView,
   shopping: shoppingView,
   settings: settingsView,
@@ -290,10 +275,6 @@ const VIEWS = {
 
 function render() {
   const app = $('#app');
-  if (!prefs.role) {
-    app.innerHTML = roleView();
-    return;
-  }
   stats = computeStats();
   const r = route();
   const view = VIEWS[r.name] || menuView;
@@ -324,22 +305,13 @@ function thumb(r, cls = 'thumb') {
 
 function tabbar(active) {
   const pending = activeOrders().length;
-  const tabs = isChef()
-    ? [
-        ['menu', '📖', '菜單'],
-        ['orders', '🔔', '訂單', pending],
-        ['week', '📅', '一週菜單'],
-        ['shopping', '🛒', '買菜'],
-        ['album', '📸', '相簿'],
-      ]
-    : [
-        ['menu', '📖', '菜單'],
-        ['cart', '🧺', '點餐', cartCount()],
-        ['orders', '💌', '訂單', pending],
-        ['week', '📅', '一週'],
-        ['shopping', '🛒', '買菜'],
-        ['album', '📸', '相簿'],
-      ];
+  const tabs = [
+    ['menu', '📖', '菜單'],
+    ['orders', '📝', '紀錄', pending],
+    ['week', '📅', '一週菜單'],
+    ['shopping', '🛒', '買菜'],
+    ['album', '📸', '相簿'],
+  ];
   const current = { recipe: 'menu', edit: 'menu', new: 'menu', random: 'menu', settings: 'menu', pantry: 'shopping', library: 'menu' }[active] || active;
   return `<nav class="tabbar">${tabs
     .map(
@@ -351,27 +323,13 @@ function tabbar(active) {
     .join('')}</nav>`;
 }
 
-function roleView() {
-  return `<div class="welcome">
-    <img class="logo" src="icons/icon.svg" alt="">
-    <h1>我們的小廚房</h1>
-    <p class="muted">你是哪一位？（之後可以在設定裡更改）</p>
-    <button class="role-card" data-action="role" data-role="chef">
-      <span class="big">👨‍🍳</span><span><b>我是廚師</b><small>管理食譜、看訂單、產生買菜清單</small></span>
-    </button>
-    <button class="role-card" data-action="role" data-role="diner">
-      <span class="big">🥰</span><span><b>我是來點餐的</b><small>看菜單點菜、新增想吃的料理</small></span>
-    </button>
-  </div>`;
-}
-
 // ----- 菜單 -----
 
 function menuView() {
-  const cats = ['全部', WISH, ...usedCategories()];
+  const cats = ['全部', NEVER, ...usedCategories()];
   return (
     header(
-      '我們的菜單',
+      '我的菜單',
       `<a class="icon-btn big-icon" href="#/settings" aria-label="設定">⚙️</a>`,
       `<a class="icon-btn big-icon" href="#/random" aria-label="今天吃什麼">🎲</a><a class="icon-btn strong" href="#/new">＋ 新增</a>`,
     ) +
@@ -385,15 +343,14 @@ function menuView() {
         .map(c => `<button class="chip ${ui.category === c ? 'on' : ''}" data-action="cat" data-cat="${esc(c)}">${esc(c)}</button>`)
         .join('')}</div>
       <div id="recipe-list" class="grid"></div>
-    </main>` +
-    cartBar()
+    </main>`
   );
 }
 
 function topStrip() {
   const top = topRecipes();
   if (!top.length) return '';
-  return `<section class="top5"><h2 class="section">💕 最愛 Top ${top.length}</h2><div class="top5-row">${top
+  return `<section class="top5"><h2 class="section">⭐ 我的最愛 Top ${top.length}</h2><div class="top5-row">${top
     .map(
       (r, i) => `<a class="top5-card" href="#/recipe/${enc(r.id)}">${thumb(r, 'mini')}<span class="rank">${i + 1}</span>
         <b>${esc(r.name)}</b><small>${starsText(statOf(r.id).avg)} · 做過 ${statOf(r.id).cooked} 次</small></a>`,
@@ -405,7 +362,7 @@ function filteredRecipes() {
   const q = ui.q.trim().toLowerCase();
   return data.recipes
     .filter(r => {
-      if (ui.category === WISH) return r.addedBy === 'diner';
+      if (ui.category === NEVER) return !statOf(r.id).cooked;
       return ui.category === '全部' || r.category === ui.category;
     })
     .filter(
@@ -430,8 +387,7 @@ function renderMenuList() {
 }
 
 function recipeCard(r) {
-  const inCart = cart.find(i => i.recipeId === r.id);
-  const needsWork = isChef() && !(r.steps || []).length;
+  const needsWork = !(r.steps || []).length;
   return `<article class="card">
     <a href="#/recipe/${enc(r.id)}" class="card-link">
       ${thumb(r)}
@@ -439,17 +395,9 @@ function recipeCard(r) {
         <h3>${esc(r.name)}</h3>
         <p class="meta">${esc(r.category || '')}${r.time ? ` · ${esc(r.time)} 分` : ''}</p>
         ${cardStats(r)}
-        ${r.addedBy === 'diner' ? `<span class="tag love">${WISH}</span>` : ''}
         ${needsWork ? '<span class="tag warn">待補做法</span>' : ''}
       </div>
     </a>
-    ${
-      isChef()
-        ? ''
-        : `<button class="add-btn ${inCart ? 'on' : ''}" data-action="add-cart" data-id="${esc(r.id)}" aria-label="加入點餐">${
-            inCart ? inCart.qty : '＋'
-          }</button>`
-    }
   </article>`;
 }
 
@@ -457,12 +405,6 @@ function cardStats(r) {
   const st = statOf(r.id);
   const parts = [st.n && `<span class="stars">${starsText(st.avg)}</span>`, st.cooked && `做過 ${st.cooked} 次`].filter(Boolean);
   return parts.length ? `<p class="meta">${parts.join(' · ')}</p>` : '';
-}
-
-function cartBar() {
-  const n = cartCount();
-  if (isChef() || !n) return '';
-  return `<a class="cart-bar" href="#/cart"><span>🧺 已選 ${n} 道</span><span>去點餐 →</span></a>`;
 }
 
 // ----- 食譜內容 -----
@@ -488,7 +430,6 @@ function recipeView({ id }) {
         <h2>${esc(r.name)}</h2>
         <p class="meta">${meta.map(esc).join(' · ')}</p>
         ${cardStats(r)}
-        ${r.addedBy === 'diner' ? `<span class="tag love">${WISH}</span>` : ''}
       </div>
       ${r.notes ? `<p class="notes">📝 ${esc(r.notes)}</p>` : ''}
       ${
@@ -499,7 +440,7 @@ function recipeView({ id }) {
       <section class="panel">
         <h3>🥕 備料 <small>${ings.length ? `${countChecked(r.id, 'ing', ings.length)} / ${ings.length}` : ''}</small></h3>
         ${ings.length ? servingsControl(r) : ''}
-        ${ings.length ? ingChecklist(r) : `<p class="muted">還沒填食材${isChef() ? '，點右上角「編輯」補上吧' : ''}</p>`}
+        ${ings.length ? ingChecklist(r) : `<p class="muted">還沒填食材，點右上角「編輯」補上吧</p>`}
       </section>
       <section class="panel">
         <h3>👩‍🍳 步驟 <small>${steps.length ? `${countChecked(r.id, 'step', steps.length)} / ${steps.length}` : ''}</small></h3>
@@ -513,22 +454,18 @@ function recipeView({ id }) {
                   )}" data-kind="step" data-i="${i}" ${done ? 'checked' : ''}><span>${stepWithTimers(s, `${r.name} · 步驟 ${i + 1}`, esc)}</span></label></li>`;
                 })
                 .join('')}</ol>`
-            : `<p class="muted">還沒寫做法${isChef() ? '，點右上角「編輯」補上吧' : '，交給廚師研究 😘'}</p>`
+            : `<p class="muted">還沒寫做法，點右上角「編輯」補上吧</p>`
         }
       </section>
       ${reviewsPanel(r)}
       ${recipePhotos(r)}
       <div class="actions">
-        ${
-          isChef()
-            ? `<a class="btn primary block" href="#/cook/${enc(r.id)}">開始做菜 🔥</a>`
-            : `<button class="btn primary block" data-action="add-cart" data-id="${esc(r.id)}">加入點餐 🧺</button>`
-        }
+        <a class="btn primary block" href="#/cook/${enc(r.id)}">開始做菜 🔥</a>
+        <button class="btn block" data-action="log-cooked" data-id="${esc(r.id)}">✅ 今天做了這道</button>
         ${photoButton({ recipe: r.id }, '📸 拍一張成品照', 'btn block')}
         <button class="btn ghost danger block" data-action="delete-recipe" data-id="${esc(r.id)}">刪除這道菜</button>
       </div>
-    </main>` +
-    cartBar()
+    </main>`
   );
 }
 
@@ -678,7 +615,6 @@ function editView({ name, id }) {
   return (
     header(existing ? '編輯食譜' : '新增食譜', backLink(cancel, '取消'), `<button class="icon-btn strong" data-action="save-recipe">儲存</button>`) +
     `<main class="page">
-      ${!existing && !isChef() ? '<p class="hint">不知道怎麼做也沒關係，寫下菜名就好，廚師會補上做法 😘</p>' : ''}
       <form id="recipe-form" class="form" autocomplete="off">
         <div id="photo-slot">${photoPicker()}</div>
         <label>菜名<input name="name" value="${esc(d.name)}" placeholder="例如：番茄炒蛋" enterkeyhint="done"></label>
@@ -740,7 +676,7 @@ async function saveRecipe() {
       .filter(i => i.name),
     steps: [...form.querySelectorAll('.step-text')].map(t => t.value.trim()).filter(Boolean),
     notes: String(fd.get('notes') || '').trim(),
-    addedBy: draft.addedBy || prefs.role,
+    addedBy: draft.addedBy || 'chef',
     createdAt: draft.createdAt || now,
     updatedAt: now,
   };
@@ -753,7 +689,7 @@ async function saveRecipe() {
   location.hash = `#/recipe/${enc(recipe.id)}`;
 }
 
-// ----- 做菜模式（廚師） -----
+// ----- 做菜模式 -----
 
 function cookView({ id }) {
   const r = recipeById(id);
@@ -803,91 +739,41 @@ function releaseWakeLock() {
   wakeLock = null;
 }
 
-// ----- 點餐（點餐的人） -----
+// ----- 做菜紀錄 -----
 
-function cartView() {
-  const items = cart.map(i => ({ ...i, r: recipeById(i.recipeId) })).filter(i => i.r);
-  return (
-    header('點餐') +
-    `<main class="page">${
-      items.length
-        ? `<ul class="list">${items
-            .map(
-              i => `<li class="cart-item">${thumb(i.r, 'mini')}<a class="grow" href="#/recipe/${enc(i.r.id)}">${esc(i.r.name)}</a>
-              <div class="stepper"><button data-action="qty" data-id="${esc(i.r.id)}" data-d="-1" aria-label="減少">−</button><b>${i.qty}</b><button data-action="qty" data-id="${esc(
-                i.r.id,
-              )}" data-d="1" aria-label="增加">＋</button></div></li>`,
-            )
-            .join('')}</ul>
-          <div class="field"><span>什麼時候要吃？</span>
-            <div class="chips wrap">${MEALS.map(
-              m => `<label class="chip-radio"><input type="radio" name="meal" value="${m}" ${m === defaultMeal() ? 'checked' : ''}><span>${m}</span></label>`,
-            ).join('')}</div>
-          </div>
-          <label class="field"><span>想跟廚師說的話</span><textarea id="order-note" rows="3" placeholder="少辣一點、多放蔥、愛你～"></textarea></label>
-          <button class="btn primary block big" data-action="submit-order">送出點餐 💌</button>`
-        : `<div class="empty"><p>🧺 還沒選菜</p><a class="btn primary" href="#/menu">去看看菜單</a></div>`
-    }</main>`
-  );
-}
-
-function addToCart(id) {
+// 做完一道菜記一筆（沿用 orders 集合，直接是「已完成」），菜單上的「做過幾次」和評分都從這裡算
+function logCooked(id) {
   const r = recipeById(id);
-  if (!r) return;
-  const item = cart.find(i => i.recipeId === id);
-  if (item) item.qty++;
-  else cart.push({ recipeId: id, qty: 1 });
-  save('cart', cart);
-  toast(`已加入：${r.name}`);
-  refresh();
-}
-
-async function submitOrder() {
-  const items = cart
-    .map(i => ({ ...i, r: recipeById(i.recipeId) }))
-    .filter(i => i.r)
-    .map(i => ({ recipeId: i.r.id, name: i.r.name, qty: i.qty }));
-  if (!items.length) return;
-  const order = {
+  if (!r) return null;
+  const log = {
     id: uid(),
-    items,
-    meal: document.querySelector('input[name=meal]:checked')?.value || '隨時',
-    note: $('#order-note').value.trim(),
-    status: 'pending',
-    by: prefs.role,
+    items: [{ recipeId: r.id, name: r.name, qty: 1 }],
+    meal: defaultMeal(),
+    note: '',
+    status: 'done',
+    by: 'chef',
     createdAt: Date.now(),
   };
-  try {
-    await persist('orders', order);
-  } catch {
-    return;
-  }
-  cart = [];
-  save('cart', cart);
-  notify('chef', { title: '💌 有新的點餐', body: `${order.meal}：${itemsText(items)}${order.note ? `\n💬 ${order.note}` : ''}`, url: './#/orders', tag: 'order' });
-  toast('已送出！等廚師上菜 🥰');
-  location.hash = '#/orders';
+  persist('orders', log).catch(() => {});
+  return log;
 }
 
-// ----- 訂單 -----
 
 function ordersView() {
   const sorted = [...data.orders].sort((a, b) => b.createdAt - a.createdAt);
   const active = sorted.filter(o => o.status !== 'done');
   const done = sorted.filter(o => o.status === 'done').slice(0, 20);
   return (
-    header(isChef() ? '訂單' : '我的訂單') +
+    header('做菜紀錄') +
     `<main class="page">
       ${todayPlanCard()}
       ${
         !data.orders.length
-          ? `<div class="empty"><p>${isChef() ? '目前沒有人點餐 🍵' : '還沒點過餐'}</p>${
-              isChef() ? '' : '<a class="btn primary" href="#/menu">去點餐</a>'
-            }</div>`
+          ? `<div class="empty"><p>還沒有紀錄 🍵</p><p class="muted">做菜模式按「完成 🎉」，或在食譜頁按「✅ 今天做了這道」，就會記在這裡。</p></div>`
           : ''
       }
       ${active.length ? `<h2 class="section">進行中</h2>${active.map(orderCard).join('')}` : ''}
-      ${done.length ? `<h2 class="section">已完成</h2>${done.map(orderCard).join('')}` : ''}
+      ${done.length ? `<h2 class="section">做過的菜</h2>${done.map(orderCard).join('')}` : ''}
     </main>`
   );
 }
@@ -895,19 +781,12 @@ function ordersView() {
 function orderCard(o) {
   const btn = (label, action, extra = '', cls = '') =>
     `<button class="btn small ${cls}" data-action="${action}" data-id="${esc(o.id)}" ${extra}>${label}</button>`;
+  const rated = Object.keys(o.reviews || {}).length;
   let actions = '';
-  if (isChef()) {
-    if (o.status === 'pending') actions = btn('開始做 🔥', 'order-status', 'data-status="cooking"', 'primary');
-    else if (o.status === 'cooking')
-      actions = btn('← 退回', 'order-status', 'data-status="pending"', 'ghost') + btn('完成上菜 ✅', 'order-status', 'data-status="done"', 'primary');
-    else actions = btn('刪除紀錄', 'delete-order', '', 'ghost danger');
-  } else {
-    if (o.status === 'pending') actions = btn('取消點餐', 'delete-order', '', 'ghost danger');
-    else if (o.status === 'done')
-      actions =
-        btn('再點一次', 'reorder', '', 'ghost') +
-        btn(Object.keys(o.reviews || {}).length ? '改評分' : '⭐ 評分', 'review', '', Object.keys(o.reviews || {}).length ? 'ghost' : 'primary');
-  }
+  if (o.status === 'pending') actions = btn('開始做 🔥', 'order-status', 'data-status="cooking"', 'primary') + btn('刪除', 'delete-order', '', 'ghost danger');
+  else if (o.status === 'cooking')
+    actions = btn('← 退回', 'order-status', 'data-status="pending"', 'ghost') + btn('完成 ✅', 'order-status', 'data-status="done"', 'primary');
+  else actions = btn(rated ? '改評分' : '⭐ 評分', 'review', '', rated ? 'ghost' : 'primary') + btn('刪除紀錄', 'delete-order', '', 'ghost danger');
   if (o.status === 'done') actions = photoButton({ order: o.id, recipe: o.items?.[0]?.recipeId }) + actions;
   return `<article class="order s-${esc(o.status)}">
     <div class="order-top"><span class="status">${STATUS[o.status] || ''}</span><span class="meal">${esc(o.meal)}</span><time>${fmtTime(o.createdAt)}</time></div>
@@ -920,11 +799,6 @@ function orderCard(o) {
       })
       .join('')}</ul>
     ${o.note ? `<p class="note">💬 ${esc(o.note)}</p>` : ''}
-    ${
-      o.status === 'done' && !isChef() && !Object.keys(o.reviews || {}).length
-        ? '<p class="hint small">好吃嗎？給廚師一點鼓勵吧 ⭐</p>'
-        : ''
-    }
     ${data.photos.filter(p => p.orderId === o.id).length ? `<div class="photo-strip">${data.photos.filter(p => p.orderId === o.id).map(photoTile).join('')}</div>` : ''}
     ${actions ? `<div class="order-actions">${actions}</div>` : ''}
   </article>`;
@@ -943,8 +817,8 @@ function reviewSheet(o) {
       </div>`;
     })
     .join('');
-  openSheet(`<h3>好吃嗎？給廚師評分</h3>${rows}
-    <button class="btn primary block big" data-action="save-review" data-id="${esc(o.id)}">送出評分 💕</button>`);
+  openSheet(`<h3>這次做得怎麼樣？</h3>${rows}
+    <button class="btn primary block big" data-action="save-review" data-id="${esc(o.id)}">存下來 ⭐</button>`);
 }
 
 function saveReview(orderId) {
@@ -954,7 +828,7 @@ function saveReview(orderId) {
   for (const row of document.querySelectorAll('#sheet .rate-row')) {
     const stars = Number($('.rate-stars', row).dataset.val);
     const comment = $('.rate-comment', row).value.trim();
-    if (stars || comment) reviews[row.dataset.rid] = { stars, comment, by: prefs.role, at: Date.now() };
+    if (stars || comment) reviews[row.dataset.rid] = { stars, comment, by: 'chef', at: Date.now() };
   }
   if (!Object.keys(reviews).length) {
     toast('點星星評分吧');
@@ -962,24 +836,17 @@ function saveReview(orderId) {
   }
   persist('orders', { ...o, reviews }).catch(() => {});
   closeSheet();
-  toast('謝謝你的評分 💕');
-  const summary = (o.items || [])
-    .filter(i => reviews[i.recipeId])
-    .map(i => `${i.name} ${'★'.repeat(reviews[i.recipeId].stars)}${reviews[i.recipeId].comment ? `「${reviews[i.recipeId].comment}」` : ''}`)
-    .join('\n');
-  notify(otherRole(), { title: '⭐ 收到評分了', body: summary, url: './#/orders', tag: 'review' });
+  toast('記下來了 👍');
 }
 
-// ----- 買菜清單（廚師） -----
+// ----- 買菜清單 -----
 
 function shoppingList() {
   const map = new Map();
   const missing = new Set();
   const sources = activeOrders().flatMap(o => (o.items || []).map(item => ({ recipeId: item.recipeId, qty: item.qty, when: '' })));
-  if (prefs.shopPlan) {
-    for (const date of nextDays(7)) {
-      for (const item of planFor(date).items) sources.push({ recipeId: item.recipeId, qty: 1, when: dayLabel(date, true) });
-    }
+  for (const date of nextDays(7)) {
+    for (const item of planFor(date).items) sources.push({ recipeId: item.recipeId, qty: 1, when: dayLabel(date, true) });
   }
   for (const x of shopMeta().extra) {
     const key = x.name.trim();
@@ -1010,10 +877,6 @@ function addShopItem(name) {
   const { extra } = shopMeta();
   saveShop({ extra: extra.some(x => x.name === name) ? extra : [...extra, { name, at: Date.now() }] });
   setChecked(name, false);
-  // 點餐的人加了要買的東西，通知廚師
-  if (!isChef() && !extra.some(x => x.name === name)) {
-    notify('chef', { title: '🛒 買菜清單多了東西', body: name, url: './#/shopping', tag: 'shop' });
-  }
 }
 
 const shopRow = i => `<li><label class="${isChecked(i.name) ? 'done' : ''}"><input type="checkbox" data-change="shop" data-key="${esc(i.name)}" ${
@@ -1030,8 +893,7 @@ function shoppingView() {
     header('買菜清單', '', doneCount ? `<button class="icon-btn" data-action="clear-checked">清除勾選</button>` : '') +
     `<main class="page">
       ${shopTabs('shopping')}
-      <p class="muted">根據「進行中」的訂單${prefs.shopPlan ? '和未來 7 天的一週菜單' : ''}自動整理需要的食材。</p>
-      <label class="switch-row"><input type="checkbox" data-change="shop-plan" ${prefs.shopPlan ? 'checked' : ''}><span>包含一週菜單（未來 7 天）</span></label>
+      <p class="muted">根據未來 7 天的一週菜單自動整理需要的食材。</p>
       <div class="shop-add"><input id="shop-new" placeholder="自己加：牛奶、衛生紙…" enterkeyhint="done" data-enter="shop-add"><button class="btn primary" data-action="shop-add">加入</button></div>
       ${
         items.length
@@ -1210,7 +1072,7 @@ let spinning = false;
 function randomPool() {
   return data.recipes.filter(r => {
     if (ui.randCat === '全部') return true;
-    if (ui.randCat === WISH) return r.addedBy === 'diner';
+    if (ui.randCat === NEVER) return !statOf(r.id).cooked;
     if (ui.randCat === TOP) return statOf(r.id).avg >= 4;
     return r.category === ui.randCat;
   });
@@ -1219,7 +1081,7 @@ function randomPool() {
 const slotFace = r => `<div class="slot-face">${thumb(r, 'slot-thumb')}<b>${esc(r.name)}</b>${cardStats(r)}</div>`;
 
 function randomView() {
-  const cats = ['全部', WISH, TOP, ...usedCategories()];
+  const cats = ['全部', NEVER, TOP, ...usedCategories()];
   const pick = ui.randId && recipeById(ui.randId);
   const pool = randomPool();
   return (
@@ -1236,11 +1098,7 @@ function randomView() {
       <button class="btn primary big block" data-action="spin" ${pool.length ? '' : 'disabled'}>${pick ? '🎲 再抽一次' : '🎲 抽一道！'}</button>
       <div id="rand-actions">${
         pick
-          ? `<div class="two">${
-              isChef()
-                ? `<a class="btn" href="#/recipe/${enc(pick.id)}">看做法 📖</a>`
-                : `<button class="btn" data-action="add-cart" data-id="${esc(pick.id)}">加入點餐 🧺</button>`
-            }<button class="btn" data-action="rand-plan" data-id="${esc(pick.id)}">排進今天 📅</button></div>`
+          ? `<div class="two"><a class="btn" href="#/recipe/${enc(pick.id)}">看做法 📖</a><button class="btn" data-action="rand-plan" data-id="${esc(pick.id)}">排進今天 📅</button></div>`
           : ''
       }</div>
     </main>`
@@ -1434,7 +1292,7 @@ async function savePhoto() {
     recipeId: $('#photo-recipe').value,
     orderId: pendingPhoto.orderId,
     caption: $('#photo-caption').value.trim(),
-    by: prefs.role,
+    by: 'chef',
     createdAt: Date.now(),
   };
   try {
@@ -1448,7 +1306,6 @@ async function savePhoto() {
   const r = recipeById(doc.recipeId);
   // 這道菜還沒有封面的話，順便用這張
   if (r && !r.photo) persist('recipes', { ...r, photo: doc.photo, updatedAt: Date.now() }).catch(() => {});
-  notify(otherRole(), { title: '📸 新的料理照片', body: [r?.name, doc.caption].filter(Boolean).join('：') || '去相簿看看', url: './#/album', tag: 'photo' });
 }
 
 function photoViewer(id) {
@@ -1457,9 +1314,7 @@ function photoViewer(id) {
   const r = p.recipeId && recipeById(p.recipeId);
   openSheet(`<div class="viewer-photo" style="background-image:url('${safePhoto(p.photo)}')"></div>
     ${p.caption ? `<p class="caption">${esc(p.caption)}</p>` : ''}
-    <p class="muted">${r ? `<a href="#/recipe/${enc(r.id)}">🍽️ ${esc(r.name)}</a> · ` : ''}${fmtTime(p.createdAt)} · ${
-      p.by === 'chef' ? '👨‍🍳 廚師' : '🥰 點餐的'
-    }拍的</p>
+    <p class="muted">${r ? `<a href="#/recipe/${enc(r.id)}">🍽️ ${esc(r.name)}</a> · ` : ''}${fmtTime(p.createdAt)}</p>
     <div class="two">${r ? `<button class="btn" data-action="photo-cover" data-id="${esc(p.id)}">設為這道菜的封面</button>` : ''}
       <button class="btn ghost danger" data-action="photo-delete" data-id="${esc(p.id)}">刪除照片</button></div>
     <button class="btn block" data-action="close-sheet">關閉</button>`);
@@ -1472,27 +1327,21 @@ function settingsView() {
   let sync;
   if (!hasCloudConfig()) {
     sync = `<p>目前是 <b>本機模式</b>：資料只存在這支手機。</p>
-      <p class="muted">想跟另一半看到同一份菜單和訂單，請依 README 設定免費的 Firebase（大約 5 分鐘）。</p>`;
+      <p class="muted">想在手機、平板、電腦都看到同一份菜單，或資料想有雲端備份，請依 README 設定免費的 Firebase（大約 5 分鐘）。</p>`;
   } else if (synced) {
     sync = `<p>✅ 已同步。廚房代碼：</p><p class="code">${esc(prefs.kitchenId)}</p>
-      <p class="muted">另一半打開 App → 設定 → 輸入這組代碼，就能看到同一份菜單。</p>
-      <button class="btn primary block" data-action="invite">📤 傳代碼給另一半</button>
+      <p class="muted">在其他裝置打開 App → 設定 → 輸入這組代碼，就能看到同一份菜單。</p>
+      <button class="btn primary block" data-action="invite">📤 傳代碼到其他裝置</button>
       <button class="btn ghost danger block" data-action="leave-kitchen">離開這個廚房</button>`;
   } else {
-    sync = `<p class="muted">第一次使用？由其中一人「建立新廚房」，再把代碼傳給另一半輸入。</p>
+    sync = `<p class="muted">第一次使用？先「建立新廚房」，其他裝置再輸入同一組代碼。</p>
       <button class="btn primary block" data-action="new-kitchen">建立新廚房</button>
       <div class="join"><input id="join-code" placeholder="輸入廚房代碼" autocapitalize="off" autocorrect="off"><button class="btn" data-action="join-kitchen">加入</button></div>`;
   }
   return (
     header('設定') +
     `<main class="page">
-      <section class="panel"><h3>我的身份</h3>
-        <div class="seg">
-          <button class="${isChef() ? 'on' : ''}" data-action="role" data-role="chef">👨‍🍳 廚師</button>
-          <button class="${!isChef() ? 'on' : ''}" data-action="role" data-role="diner">🥰 點餐的</button>
-        </div>
-      </section>
-      <section class="panel"><h3>兩支手機同步</h3>${sync}
+      <section class="panel"><h3>雲端同步</h3>${sync}
         ${storeError ? `<p class="error">⚠️ ${esc(storeError)}</p>` : ''}
       </section>
       <section class="panel"><h3>🏷️ 分類</h3>
@@ -1509,35 +1358,34 @@ function settingsView() {
       </section>
       ${notifySection()}
       <section class="panel"><h3>備份</h3>
-        <p class="muted">把所有食譜和訂單存成檔案，換手機或出問題時可以匯入。</p>
+        <p class="muted">把所有食譜和做菜紀錄存成檔案，換手機或出問題時可以匯入。</p>
         <div class="two">
           <button class="btn" data-action="export">匯出備份</button>
           <label class="btn">匯入備份<input type="file" accept="application/json,.json" data-change="import" hidden></label>
         </div>
       </section>
-      <p class="muted center">共 ${data.recipes.length} 道菜 · ${data.orders.length} 筆訂單</p>
+      <p class="muted center">共 ${data.recipes.length} 道菜 · ${data.orders.length} 筆做菜紀錄</p>
     </main>`
   );
 }
 
 function notifySection() {
   let body;
-  if (store?.mode !== 'firebase') body = '<p class="muted">要先完成上面的「兩支手機同步」才能開通知。</p>';
-  else if (!pushConfigured()) body = '<p class="muted">還沒設定通知伺服器（見 README「新訂單通知」）。</p>';
+  if (store?.mode !== 'firebase') body = '<p class="muted">要先完成上面的「雲端同步」才能開通知。</p>';
+  else if (!pushConfigured()) body = '<p class="muted">還沒設定通知伺服器（見 README「通知」）。</p>';
   else if (!pushSupported())
     body = '<p class="muted">這支手機現在不能收通知：請確認 iOS 是 16.4 以上，並且是從<b>主畫面的圖示</b>打開小廚房（不是在 Safari 裡）。</p>';
   else {
     const me = data.devices.find(d => d.id === prefs.deviceId);
     const on = me && pushPermission() === 'granted';
-    const partner = data.devices.some(d => d.id !== prefs.deviceId && d.sub);
     body = `${
       on
-        ? `<p>✅ 這支手機會收到${isChef() ? '新點餐、評分、照片' : '開始做、上菜、照片'}的通知</p>
+        ? `<p>✅ 這支手機會收到快過期食材的提醒</p>
            ${remindSettings(me)}
            <div class="two"><button class="btn" data-action="push-test">傳測試通知</button><button class="btn ghost danger" data-action="push-off">關閉通知</button></div>`
-        : `<p class="muted">${isChef() ? '另一半點餐時' : '廚師開始做、上菜時'}，手機會跳出通知。</p>
+        : `<p class="muted">開啟後，家裡存貨快過期時手機會提醒你。</p>
            <button class="btn primary block" data-action="push-on">開啟通知 🔔</button>`
-    }<p class="muted small">${partner ? '另一半的手機也開了通知 ✅' : '另一半的手機還沒開通知'}</p>`;
+    }`;
   }
   return `<section class="panel"><h3>🔔 通知</h3>${body}</section>`;
 }
@@ -1578,7 +1426,7 @@ async function enablePush() {
       remindHour: 9,
       ...old,
       id: prefs.deviceId,
-      role: prefs.role,
+      role: 'chef',
       sub,
       tz: myTimeZone(),
       updatedAt: Date.now(),
@@ -1598,12 +1446,12 @@ function setKitchen(code, { migrate = false } = {}) {
 
 async function shareInvite() {
   const link = `${location.origin}${location.pathname}?k=${enc(prefs.kitchenId)}`;
-  const text = `來加入我們的小廚房 🍳\n廚房代碼：${prefs.kitchenId}\n（打開 App → 設定 → 輸入代碼）`;
+  const text = `我的小廚房 🍳\n廚房代碼：${prefs.kitchenId}\n（打開 App → 設定 → 輸入代碼）`;
   try {
-    if (navigator.share) await navigator.share({ title: '我們的小廚房', text, url: link });
+    if (navigator.share) await navigator.share({ title: '我的小廚房', text, url: link });
     else {
       await navigator.clipboard.writeText(`${text}\n${link}`);
-      toast('已複製，貼給另一半吧');
+      toast('已複製，貼到其他裝置吧');
     }
   } catch {
     /* 使用者取消分享 */
@@ -1632,7 +1480,7 @@ async function importBackup(file) {
   }
   const recipes = (payload.recipes || []).filter(r => r && r.id && r.name);
   const orders = (payload.orders || []).filter(o => o && o.id && Array.isArray(o.items));
-  if (!confirm(`要匯入 ${recipes.length} 道菜和 ${orders.length} 筆訂單嗎？相同的項目會被覆蓋。`)) return;
+  if (!confirm(`要匯入 ${recipes.length} 道菜和 ${orders.length} 筆做菜紀錄嗎？相同的項目會被覆蓋。`)) return;
   try {
     for (const r of recipes) await persist('recipes', { ...r, photo: safePhoto(r.photo) });
     for (const o of orders) await persist('orders', o);
@@ -1645,35 +1493,15 @@ async function importBackup(file) {
 // ---------- 事件 ----------
 
 const actions = {
-  role(el) {
-    prefs.role = el.dataset.role;
-    savePrefs();
-    const me = data.devices.find(d => d.id === prefs.deviceId);
-    if (me && me.role !== prefs.role) persist('devices', { ...me, role: prefs.role }).catch(() => {});
-    if (!location.hash) location.hash = '#/menu';
-    refresh();
-  },
   cat(el) {
     ui.category = el.dataset.cat;
     refresh();
   },
-  'add-cart': el => addToCart(el.dataset.id),
-  qty(el) {
-    const item = cart.find(i => i.recipeId === el.dataset.id);
-    if (!item) return;
-    item.qty += Number(el.dataset.d);
-    cart = cart.filter(i => i.qty > 0);
-    save('cart', cart);
-    refresh();
-  },
-  'submit-order': submitOrder,
   'save-recipe': saveRecipe,
   'delete-recipe'(el) {
     const r = recipeById(el.dataset.id);
     if (!r || !confirm(`確定要刪除「${r.name}」嗎？`)) return;
     destroy('recipes', r.id);
-    cart = cart.filter(i => i.recipeId !== r.id);
-    save('cart', cart);
     toast('已刪除');
     location.hash = '#/menu';
   },
@@ -1709,19 +1537,26 @@ const actions = {
     refresh();
   },
   'cook-finish'() {
-    if (cook) resetChecks(cook.id); // 做完了，下次重新開始
+    const id = cook?.id;
+    if (id) resetChecks(id); // 做完了，下次重新開始
     cook = null;
+    const log = id && logCooked(id);
     toast('辛苦了，開飯囉 🎉');
+    // 換頁會關掉彈出視窗，所以等換到紀錄頁之後再打開評分
+    if (log) window.addEventListener('hashchange', () => reviewSheet(log), { once: true });
     location.hash = '#/orders';
+  },
+  'log-cooked'(el) {
+    const log = logCooked(el.dataset.id);
+    if (!log) return;
+    toast('記下來了 👍');
+    reviewSheet(log);
   },
   'order-status'(el) {
     const o = data.orders.find(x => x.id === el.dataset.id);
     if (!o) return;
     const status = el.dataset.status;
     persist('orders', { ...o, status, updatedAt: Date.now() }).catch(() => {});
-    const tag = `order-${o.id}`;
-    if (status === 'cooking') notify('diner', { title: '🔥 廚師開始做囉', body: itemsText(o.items), url: './#/orders', tag });
-    if (status === 'done') notify('diner', { title: '🍽️ 上菜囉！', body: `${itemsText(o.items)}\n快來吃，吃完記得評分 ⭐`, url: './#/orders', tag });
   },
   review(el) {
     const o = data.orders.find(x => x.id === el.dataset.id);
@@ -1836,19 +1671,8 @@ const actions = {
   },
   'delete-order'(el) {
     const o = data.orders.find(x => x.id === el.dataset.id);
-    const msg = o?.status === 'pending' ? '確定要取消這筆點餐嗎？' : '刪除這筆紀錄？';
+    const msg = '刪除這筆紀錄？';
     if (o && confirm(msg)) destroy('orders', o.id);
-  },
-  reorder(el) {
-    const o = data.orders.find(x => x.id === el.dataset.id);
-    for (const it of o?.items || []) {
-      if (!recipeById(it.recipeId)) continue;
-      const item = cart.find(i => i.recipeId === it.recipeId);
-      if (item) item.qty += it.qty;
-      else cart.push({ recipeId: it.recipeId, qty: it.qty });
-    }
-    save('cart', cart);
-    location.hash = '#/cart';
   },
   serv(el) {
     const r = recipeById(el.dataset.id);
@@ -2003,10 +1827,6 @@ document.addEventListener('change', async e => {
   } else if (t.dataset.change === 'remind-hour') {
     updateMyDevice({ remindHour: Number(t.value) });
     toast(`之後每天 ${hourLabel(Number(t.value))} 提醒`);
-  } else if (t.dataset.change === 'shop-plan') {
-    prefs.shopPlan = t.checked;
-    savePrefs();
-    refresh();
   } else if (t.dataset.change === 'album-photo' && t.files[0]) {
     try {
       pendingPhoto = { photo: await compressImage(t.files[0], 1200, 0.75), orderId: t.dataset.order, recipeId: t.dataset.recipe };
@@ -2094,7 +1914,7 @@ function onData(next) {
 }
 
 function seedIfEmpty() {
-  // 共用廚房不放範例菜：網路慢時第一次載入可能看起來是空的，會把範例菜塞進另一半的菜單
+  // 共用廚房不放範例菜：網路慢時第一次載入可能看起來是空的，會把範例菜塞進共用的菜單
   if (prefs.seeded || store?.mode !== 'local') return;
   prefs.seeded = true;
   savePrefs();

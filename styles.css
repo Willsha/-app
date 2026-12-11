@@ -177,39 +177,6 @@ h1, h2, h3 { margin: 0; line-height: 1.3; }
 .btn.block { display: flex; width: 100%; margin-top: 10px; }
 .btn.big { min-height: 54px; font-size: 18px; }
 
-/* ---------- 歡迎頁 ---------- */
-
-.welcome {
-  min-height: 100vh;
-  padding: calc(env(safe-area-inset-top) + 48px) 24px 40px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 14px;
-  max-width: 480px;
-  margin: 0 auto;
-}
-.welcome .logo { width: 112px; height: 112px; border-radius: 26px; box-shadow: 0 6px 20px rgba(232, 96, 60, 0.25); }
-.welcome h1 { font-size: 28px; }
-.role-card {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 20px;
-  border: 2px solid var(--line);
-  border-radius: 20px;
-  background: var(--card);
-  box-shadow: var(--shadow);
-  text-align: left;
-  cursor: pointer;
-}
-.role-card:active { border-color: var(--primary); }
-.role-card .big { font-size: 44px; }
-.role-card b { display: block; font-size: 19px; }
-.role-card small { color: var(--muted); font-size: 14px; }
-
 /* ---------- 菜單 ---------- */
 
 .search {
@@ -288,41 +255,6 @@ h1, h2, h3 { margin: 0; line-height: 1.3; }
 .tag.love { background: var(--love-soft); color: var(--love); }
 .tag.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 
-.add-btn {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  border: 0;
-  background: rgba(255, 255, 255, 0.95);
-  color: var(--primary);
-  font-size: 20px;
-  font-weight: 700;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-  cursor: pointer;
-}
-.add-btn.on { background: var(--primary); color: #fff; font-size: 16px; }
-
-.cart-bar {
-  position: fixed;
-  left: 16px;
-  right: 16px;
-  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 12px);
-  z-index: 15;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  max-width: 688px;
-  margin: 0 auto;
-  padding: 14px 20px;
-  border-radius: 16px;
-  background: var(--primary);
-  color: #fff;
-  font-weight: 700;
-  box-shadow: 0 6px 20px rgba(232, 96, 60, 0.35);
-}
 
 .empty { text-align: center; color: var(--muted); padding: 48px 0; grid-column: 1 / -1; }
 .empty p { font-size: 18px; margin: 0 0 16px; }
@@ -457,19 +389,8 @@ textarea { resize: vertical; }
 }
 .field .btn.small { align-self: flex-start; color: var(--primary); }
 
-/* ---------- 點餐 ---------- */
+/* ---------- 共用 ---------- */
 
-.list { list-style: none; margin: 0 0 16px; padding: 0; }
-.cart-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px;
-  margin-bottom: 8px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
 .grow { flex: 1; font-weight: 600; min-width: 0; }
 .stepper { display: flex; align-items: center; gap: 10px; }
 .stepper button {
@@ -819,8 +740,7 @@ body.sheet-open { overflow: hidden; }
 .cat-list .x:disabled { opacity: 0.25; }
 
 /* 打字時（鍵盤打開）先藏起底部固定的列，避免被鍵盤推到畫面中間 */
-body.typing .tabbar,
-body.typing .cart-bar { display: none; }
+body.typing .tabbar { display: none; }
 
 /* 份量換算 */
 .serv { display: flex; align-items: center; gap: 12px; margin: -2px 0 8px; padding: 8px 12px; border-radius: 12px; background: var(--bg); font-size: 14px; color: var(--muted); }

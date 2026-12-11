@@ -1,7 +1,7 @@
 {
-  "name": "我們的小廚房",
+  "name": "我的小廚房",
   "short_name": "小廚房",
-  "description": "兩個人的食譜本和點餐 App",
+  "description": "我的食譜本、一週菜單和買菜清單",
   "lang": "zh-Hant",
   "start_url": "./",
   "scope": "./",
